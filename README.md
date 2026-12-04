@@ -1,25 +1,328 @@
 # Go TCP Port Scanner (`tcpscan`)
 
-A concurrent TCP Connect port scanner written in Go using only the Go standard library, supporting configurable port ranges, connection timeouts, bounded worker pools, and structured text/JSON output.
+A modular, concurrent TCP Connect port scanner written in Go using only the Go standard library. It probes IPv4, IPv6, and DNS hostname targets across configurable port specifications, classifies each port outcome accurately, measures connection latency, and outputs sorted text or JSON reports.
 
-## Project Status
+---
 
-**Phase 1 (Repository & Project Initialization):** Repository initialized with Go `1.27.4` and modular package layout. Scanner implementation proceeds phase by phase.
+## Project Objectives
 
-## Architecture Overview
+- Demonstrate clean, idiomatic Go architecture with strict separation between CLI parsing, configuration validation, port parsing, network probing, and output presentation.
+- Implement a bounded worker pool using goroutines, channels, `sync.WaitGroup`, and `context.Context` without goroutine leaks or race conditions.
+- Perform accurate TCP Connect (`connect()`) classification (`OPEN`, `CLOSED`, `TIMEOUT`, `ERROR`, `CANCELED`) rather than treating all failed dials as closed.
 
-- `cmd/tcpscan`: Application entry point
-- `internal/cli`: Command-line flag parsing
-- `internal/config`: Configuration model and validation
-- `internal/ports`: Port specification parsing and normalization
-- `internal/results`: Scan result and summary domain types
-- `internal/scanner`: Bounded concurrent TCP Connect scanning engine
-- `internal/output`: Text and JSON output formatters
+---
+
+## Main Features
+
+- **Flexible Target Input:** Supports IPv4 addresses, IPv6 addresses, and DNS hostnames (with upfront single-shot DNS resolution).
+- **Rich Port Specifications:** Parses single ports, comma-separated lists, inclusive ranges, and mixed combinations with deduplication and ascending sorting.
+- **Bounded Concurrency:** Configurable worker pool size (`-workers`) prevents unbounded goroutine creation.
+- **Context-Aware Timeouts & Signals:** Per-attempt timeouts via `net.Dialer.DialContext` and graceful `SIGINT`/`SIGTERM` cancellation.
+- **Accurate Outcome Classification:** Distinguishes `OPEN`, `CLOSED` (explicit `ECONNREFUSED`/`WSAECONNREFUSED`), `TIMEOUT`, `ERROR`, and `CANCELED`.
+- **Dual Output Formats:** Aligned terminal report (`text`) and machine-readable `json` output with latency metrics and summary statistics.
+- **Zero External Dependencies:** Built exclusively on the Go standard library.
+
+---
+
+## Technology Stack
+
+- **Language:** Go `1.27.4`
+- **Standard Library:** `net`, `net/netip`, `context`, `sync`, `flag`, `encoding/json`, `time`, `os/signal`, `syscall`, `testing`
+- **CI / Automation:** GitHub Actions, `gofmt`, `go vet`, Go race detector (`-race`), `Makefile`
+
+---
+
+## Architecture Explanation
+
+The codebase follows an acyclic package structure where networking logic never depends on CLI flags or formatting:
+
+1. **`cmd/tcpscan`** (`main.go`): Thin entrypoint wiring `signal.NotifyContext`, CLI flag parsing, scanner execution, and report formatting.
+2. **`internal/cli`** (`flags.go`): Parses CLI flags with an isolated `flag.FlagSet` and rejects unexpected positional arguments.
+3. **`internal/config`** (`config.go`): Holds `Config`, default values, and validation rules for host/IP syntax, port bounds, timeout, workers, and output format.
+4. **`internal/ports`** (`parse.go`): Parses port expressions into a deduplicated, ascending slice of valid ports (`1–65535`).
+5. **`internal/results`** (`result.go`): Defines `Status`, `PortResult`, `Summary`, `Report`, `CalculateSummary`, and `SortResults`.
+6. **`internal/scanner`** (`scanner.go`, `probe.go`, `errno_*.go`): Resolves hostnames once, feeds ports through a bounded `jobs` channel to a fixed pool of worker goroutines, probes each port with `DialContext`, closes open connections immediately, classifies errors cross-platform, and collects results over `resultsCh`.
+7. **`internal/output`** (`text.go`, `json.go`): Renders sorted reports and summary counts to any `io.Writer`.
+
+### Architecture Diagram
+
+```mermaid
+flowchart TD
+    User["User CLI"] --> Main["cmd/tcpscan (main.go)"]
+    Main --> CLI["internal/cli (ParseFlags)"]
+    CLI --> Ports["internal/ports (Parse)"]
+    CLI --> Config["internal/config (Validate)"]
+    Main --> Scanner["internal/scanner (Worker Pool)"]
+    Config --> Scanner
+    Scanner --> Probe["internal/scanner (Prober / DialContext)"]
+    Probe --> Results["internal/results (Report & Summary)"]
+    Main --> Output["internal/output (Text & JSON)"]
+    Results --> Output
+    Output --> Stdout["stdout / io.Writer"]
+```
+
+---
+
+## Project Directory Structure
+
+```text
+go-tcp-port-scanner/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+├── cmd/
+│   └── tcpscan/
+│       ├── main.go
+│       └── main_test.go
+├── internal/
+│   ├── cli/
+│   │   ├── doc.go
+│   │   ├── flags.go
+│   │   └── flags_test.go
+│   ├── config/
+│   │   ├── doc.go
+│   │   ├── config.go
+│   │   └── config_test.go
+│   ├── output/
+│   │   ├── doc.go
+│   │   ├── json.go
+│   │   ├── output_test.go
+│   │   └── text.go
+│   ├── ports/
+│   │   ├── doc.go
+│   │   ├── parse.go
+│   │   └── parse_test.go
+│   ├── results/
+│   │   ├── doc.go
+│   │   ├── result.go
+│   │   └── result_test.go
+│   └── scanner/
+│       ├── doc.go
+│       ├── errno_unix.go
+│       ├── errno_windows.go
+│       ├── probe.go
+│       ├── probe_test.go
+│       ├── scanner.go
+│       └── scanner_test.go
+├── .gitignore
+├── Makefile
+├── README.md
+└── go.mod
+```
+
+---
 
 ## Prerequisites
 
-- Go `1.27.4` or newer
+- **Go:** `1.27.4` or newer (`go version`)
+- **Git:** To clone the repository
+- *(Optional)* `make` (Linux/macOS/Git Bash) for running `Makefile` targets
+
+---
+
+## Installation Instructions
+
+Clone the repository and download/verify the module:
+
+```bash
+git clone https://github.com/Mohamed-Hany-coder/go-tcp-port-scanner.git
+cd go-tcp-port-scanner
+```
+
+Install the `tcpscan` binary into your `$GOPATH/bin` (or `%USERPROFILE%\go\bin` on Windows):
+
+```bash
+go install ./cmd/tcpscan
+```
+
+---
+
+## Build Instructions
+
+**Linux / macOS (Bash):**
+
+```bash
+go build -o bin/tcpscan ./cmd/tcpscan
+```
+
+**Windows (PowerShell):**
+
+```powershell
+go build -o bin\tcpscan.exe .\cmd\tcpscan
+```
+
+**Using Make (Linux / macOS / Git Bash):**
+
+```bash
+make build
+```
+
+---
+
+## Usage Examples
+
+Run directly with `go run` (or substitute `./bin/tcpscan` / `.\bin\tcpscan.exe` after building):
+
+```bash
+# Scan a single port or range with defaults (timeout=1s, workers=100, format=text)
+go run ./cmd/tcpscan -host 127.0.0.1 -ports 1-1000
+
+# Scan specific ports on localhost
+go run ./cmd/tcpscan -host localhost -ports 22,80,443
+
+# Scan mixed ports with custom timeout and worker count
+go run ./cmd/tcpscan -host 127.0.0.1 -ports 22,80,443,8000-8100 -timeout 500ms -workers 50
+
+# Output structured JSON
+go run ./cmd/tcpscan -host 127.0.0.1 -ports 80,443 -format json
+
+# Display CLI help
+go run ./cmd/tcpscan -h
+```
+
+---
+
+## CLI Flags and Defaults
+
+| Flag | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `-host` | `string` | `""` | Yes | Target IPv4 address, IPv6 address, or hostname |
+| `-ports` | `string` | `""` | Yes | Port numbers or ranges to scan (e.g. `80`, `22,80,443`, `1-1024`) |
+| `-timeout` | `duration` | `1s` | No | Per-port TCP connection timeout (must be `> 0`) |
+| `-workers` | `int` | `100` | No | Maximum concurrent worker goroutines (must be `> 0`) |
+| `-format` | `string` | `text` | No | Output format: `text` or `json` |
+
+---
+
+## Supported Port Formats
+
+- **Single port:** `80`
+- **Multiple ports:** `22,80,443`
+- **Inclusive range:** `1-1024`
+- **Mixed specification:** `22,80,443,8000-8100`
+
+Validation rules enforced by `internal/ports`:
+- Valid port range is `1` through `65535`.
+- Range start cannot exceed range end (`start <= end`).
+- Empty specs, empty comma entries (`80,,443`), non-numeric values, and multi-hyphen ranges (`1-2-3`) are rejected.
+- Duplicate ports across entries or overlapping ranges are automatically deduplicated and sorted ascending.
+
+---
+
+## Example Terminal Output
+
+Captured from running `go run ./cmd/tcpscan -host 127.0.0.1 -ports 18080,18081 -timeout 500ms -workers 10 -format text` against a local test listener on port `18080` (with `18081` closed):
+
+```text
+============================================
+
+              GO TCP PORT SCANNER
+
+============================================
+
+Target: 127.0.0.1
+Ports: 18080,18081
+Workers: 10
+Timeout: 500ms
+Duration: 3.0ms
+
+--------------------------------------------
+PORT       STATUS          LATENCY
+--------------------------------------------
+18080      OPEN            3.0ms
+18081      CLOSED          3.0ms
+--------------------------------------------
+
+SCAN SUMMARY
+
+Open:             1
+Closed:           1
+Timeout:          0
+Errors:           0
+Total scanned:    2
+
+============================================
+
+Scan completed.
+```
+
+---
+
+## JSON Output Example
+
+Captured from running `go run ./cmd/tcpscan -host 127.0.0.1 -ports 18080,18081 -timeout 500ms -workers 10 -format json`:
+
+```json
+{
+  "target": "127.0.0.1",
+  "resolved_ip": "127.0.0.1",
+  "config": {
+    "ports_spec": "18080,18081",
+    "workers": 10,
+    "timeout": "500ms",
+    "timeout_ms": 500
+  },
+  "started_at": "2026-12-04T04:13:24.0012468Z",
+  "duration": "3.0ms",
+  "duration_ms": 3,
+  "results": [
+    {
+      "port": 18080,
+      "status": "OPEN",
+      "latency": "3.0ms",
+      "latency_ms": 3
+    },
+    {
+      "port": 18081,
+      "status": "CLOSED",
+      "latency": "3.0ms",
+      "latency_ms": 3
+    }
+  ],
+  "summary": {
+    "open": 1,
+    "closed": 1,
+    "timeout": 0,
+    "errors": 0,
+    "total_scanned": 2
+  }
+}
+```
+
+---
+
+## Testing Instructions
+
+Run the full suite, race detector, coverage, and static checks:
+
+```bash
+go test ./...
+go test -race ./...
+go test -cover ./...
+go vet ./...
+```
+
+Or with `Makefile`:
+
+```bash
+make test
+make test-race
+make cover
+make vet
+make fmt-check
+```
+
+---
+
+## Known Limitations
+
+- **Full TCP 3-Way Handshake:** Because `tcpscan` uses standard OS `connect()` (`net.Dialer.DialContext`) rather than raw SYN sockets, each open port completes a full TCP handshake and may be logged by listening target services.
+- **Timeout Ambiguity:** A `TIMEOUT` result indicates no `SYN-ACK` or `RST` arrived before `-timeout` expired—most often due to firewall packet filtering, packet loss, or unreachable routing—and does not prove a port is closed.
+- **OS Socket & Descriptor Limits:** Very large `-workers` values on large port ranges may encounter OS file-descriptor limits (`ulimit -n` on Linux) or ephemeral port/connection rate limits.
+- **Scope:** Performs TCP Connect port state discovery only; UDP scanning, raw SYN/stealth scanning, OS fingerprinting, and banner grabbing are intentionally omitted.
+
+---
 
 ## Authorized Use Disclaimer
 
-This tool performs standard TCP Connect scans (`connect()`) for network diagnostics and educational purposes. Only scan hosts and networks that you own or have explicit authorization to test.
+This software is intended strictly for educational purposes, network diagnostics, and authorized security testing. **Only scan hosts, ports, and networks that you own or have explicit written authorization to test.** Unauthorized port scanning may violate network usage policies or applicable laws.

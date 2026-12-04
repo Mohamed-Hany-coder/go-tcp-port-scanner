@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, Vet, Format & Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify Go formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "The following files are not properly formatted with gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run unit and integration tests
+        run: go test -v ./...
+
+      - name: Run race detector tests
+        run: go test -race ./...
+
+      - name: Build application (Linux and Windows)
+        run: |
+          go build -v ./...
+          GOOS=linux go build -o /tmp/tcpscan ./cmd/tcpscan
+          GOOS=windows go build -o /tmp/tcpscan.exe ./cmd/tcpscan
