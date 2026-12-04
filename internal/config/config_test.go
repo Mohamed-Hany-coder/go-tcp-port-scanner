@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,6 +46,28 @@ func TestConfigValidateValid(t *testing.T) {
 				Format:    FormatJSON,
 			},
 		},
+		{
+			name: "ipv6 loopback literal",
+			cfg: Config{
+				Host:      "::1",
+				PortsSpec: "80",
+				Ports:     []int{80},
+				Timeout:   DefaultTimeout,
+				Workers:   DefaultWorkers,
+				Format:    FormatText,
+			},
+		},
+		{
+			name: "multi-label hostname with trailing dot",
+			cfg: Config{
+				Host:      "scan-01.internal.local.",
+				PortsSpec: "443",
+				Ports:     []int{443},
+				Timeout:   DefaultTimeout,
+				Workers:   DefaultWorkers,
+				Format:    FormatText,
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -79,6 +102,42 @@ func TestConfigValidateInvalid(t *testing.T) {
 		{
 			name:   "whitespace host",
 			mutate: func(c *Config) { c.Host = "   " },
+		},
+		{
+			name:   "host containing internal whitespace",
+			mutate: func(c *Config) { c.Host = "bad host" },
+		},
+		{
+			name:   "invalid ipv4 address",
+			mutate: func(c *Config) { c.Host = "999.999.999.999" },
+		},
+		{
+			name:   "host with port attached",
+			mutate: func(c *Config) { c.Host = "127.0.0.1:80" },
+		},
+		{
+			name:   "malformed ipv6 bracket",
+			mutate: func(c *Config) { c.Host = "[::1" },
+		},
+		{
+			name:   "hostname with slash",
+			mutate: func(c *Config) { c.Host = "example.com/path" },
+		},
+		{
+			name:   "hostname with leading dot",
+			mutate: func(c *Config) { c.Host = ".example.com" },
+		},
+		{
+			name:   "hostname with leading hyphen label",
+			mutate: func(c *Config) { c.Host = "-bad.example.com" },
+		},
+		{
+			name:   "hostname label exceeding 63 characters",
+			mutate: func(c *Config) { c.Host = strings.Repeat("a", 64) + ".local" },
+		},
+		{
+			name:   "hostname exceeding 253 characters",
+			mutate: func(c *Config) { c.Host = strings.Repeat("a.", 128) + "com" },
 		},
 		{
 			name:   "empty ports slice",

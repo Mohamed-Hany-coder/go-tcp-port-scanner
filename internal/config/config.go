@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -56,8 +57,8 @@ func DefaultConfig() Config {
 
 // Validate checks that all required fields are present and within valid bounds.
 func (c Config) Validate() error {
-	if strings.TrimSpace(c.Host) == "" {
-		return errors.New("host cannot be empty")
+	if err := validateHost(c.Host); err != nil {
+		return err
 	}
 	if len(c.Ports) == 0 {
 		return errors.New("at least one target port must be specified")
@@ -77,4 +78,69 @@ func (c Config) Validate() error {
 		return fmt.Errorf("unsupported output format %q: must be %q or %q", c.Format, FormatText, FormatJSON)
 	}
 	return nil
+}
+
+func validateHost(host string) error {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return errors.New("host cannot be empty")
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return fmt.Errorf("invalid host %q: whitespace is not allowed", host)
+	}
+	if _, err := netip.ParseAddr(trimmed); err == nil {
+		return nil
+	}
+	if strings.Contains(trimmed, ":") {
+		return fmt.Errorf("invalid IPv6 address or host %q: do not include brackets or port numbers", host)
+	}
+	if isNumericDotted(trimmed) {
+		return fmt.Errorf("invalid IPv4 address %q", host)
+	}
+	if !isValidHostname(trimmed) {
+		return fmt.Errorf("invalid hostname %q", host)
+	}
+	return nil
+}
+
+func isNumericDotted(s string) bool {
+	hasDot := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch == '.' {
+			hasDot = true
+			continue
+		}
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return hasDot
+}
+
+func isValidHostname(s string) bool {
+	// Allow trailing dot on FQDN (e.g. "localhost."), reject leading dot or >253 chars.
+	name := strings.TrimSuffix(s, ".")
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	labels := strings.Split(name, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			isLower := ch >= 'a' && ch <= 'z'
+			isUpper := ch >= 'A' && ch <= 'Z'
+			isDigit := ch >= '0' && ch <= '9'
+			if !isLower && !isUpper && !isDigit && ch != '-' && ch != '_' {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -301,3 +301,87 @@ func TestScannerInvalidConfig(t *testing.T) {
 		t.Fatal("expected error for invalid config, got nil")
 	}
 }
+
+func TestScannerNilContextAndEdgeCases(t *testing.T) {
+	t.Run("nil context in Scan and Probe", func(t *testing.T) {
+		openPort, stop := startTestListener(t)
+		defer stop()
+
+		cfg := config.Config{
+			Host:      "127.0.0.1",
+			PortsSpec: "single",
+			Ports:     []int{openPort},
+			Timeout:   time.Second,
+			Workers:   1,
+			Format:    config.FormatText,
+		}
+		s := New(nil, nil)
+		//nolint:staticcheck // intentionally verifying nil context fallback behavior
+		report, err := s.Scan(nil, cfg)
+		if err != nil {
+			t.Fatalf("Scan(nil, cfg) returned unexpected error: %v", err)
+		}
+		if report.Summary.Open != 1 {
+			t.Fatalf("Summary.Open = %d, want 1", report.Summary.Open)
+		}
+
+		//nolint:staticcheck // intentionally verifying nil context fallback behavior
+		res := NewProber(nil).Probe(nil, "127.0.0.1", openPort, time.Second)
+		if res.Status != results.StatusOpen {
+			t.Fatalf("Probe(nil, ...) status = %q, want OPEN", res.Status)
+		}
+	})
+
+	t.Run("resolver returns empty IP slice", func(t *testing.T) {
+		resolver := stubResolver{
+			fn: func(ctx context.Context, host string) ([]net.IPAddr, error) {
+				return nil, nil
+			},
+		}
+		cfg := config.Config{
+			Host:      "empty.local",
+			PortsSpec: "80",
+			Ports:     []int{80},
+			Timeout:   time.Second,
+			Workers:   1,
+			Format:    config.FormatText,
+		}
+		_, err := New(nil, resolver).Scan(context.Background(), cfg)
+		if err == nil {
+			t.Fatal("expected error when resolver returns no IP addresses")
+		}
+	})
+
+	t.Run("resolver returns IPv6 only", func(t *testing.T) {
+		var dialedAddr string
+		dialer := stubDialer{
+			fn: func(ctx context.Context, network, address string) (net.Conn, error) {
+				dialedAddr = address
+				return &stubConn{}, nil
+			},
+		}
+		resolver := stubResolver{
+			fn: func(ctx context.Context, host string) ([]net.IPAddr, error) {
+				return []net.IPAddr{{IP: net.ParseIP("::1")}}, nil
+			},
+		}
+		cfg := config.Config{
+			Host:      "ipv6only.local",
+			PortsSpec: "443",
+			Ports:     []int{443},
+			Timeout:   time.Second,
+			Workers:   1,
+			Format:    config.FormatText,
+		}
+		report, err := New(dialer, resolver).Scan(context.Background(), cfg)
+		if err != nil {
+			t.Fatalf("Scan returned unexpected error: %v", err)
+		}
+		if report.ResolvedIP != "::1" {
+			t.Errorf("ResolvedIP = %q, want ::1", report.ResolvedIP)
+		}
+		if dialedAddr != "[::1]:443" {
+			t.Errorf("dialedAddr = %q, want [::1]:443", dialedAddr)
+		}
+	})
+}
