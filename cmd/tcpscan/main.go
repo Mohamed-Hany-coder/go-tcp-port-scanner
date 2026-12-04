@@ -1,24 +1,66 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/cli"
+	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/config"
+	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/output"
+	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/results"
+	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/scanner"
 )
 
 func main() {
-	cfg, err := cli.ParseFlags(os.Args[1:], os.Stderr)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	cfg, err := cli.ParseFlags(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			os.Exit(0)
+			return 0
 		}
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
 	}
 
-	fmt.Printf("Configuration validated: host=%s ports=%d timeout=%s workers=%d format=%s\n",
-		cfg.Host, len(cfg.Ports), cfg.Timeout, cfg.Workers, cfg.Format)
+	s := scanner.New(nil, nil)
+	report, scanErr := s.Scan(ctx, cfg)
+	if scanErr != nil && !errors.Is(scanErr, context.Canceled) {
+		fmt.Fprintf(stderr, "Scan error: %v\n", scanErr)
+		return 1
+	}
+
+	if writeErr := writeReport(stdout, cfg.Format, report); writeErr != nil {
+		fmt.Fprintf(stderr, "Output error: %v\n", writeErr)
+		return 1
+	}
+
+	if errors.Is(scanErr, context.Canceled) {
+		fmt.Fprintln(stderr, "Scan interrupted by signal.")
+		return 130
+	}
+
+	return 0
+}
+
+func writeReport(w io.Writer, format config.OutputFormat, report results.Report) error {
+	switch format {
+	case config.FormatText:
+		return output.WriteText(w, report)
+	case config.FormatJSON:
+		return output.WriteJSON(w, report)
+	default:
+		return fmt.Errorf("unsupported output format %q", format)
+	}
 }
