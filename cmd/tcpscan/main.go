@@ -25,6 +25,14 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	// Without arguments, for example on a double-click, open the interface.
+	if len(args) == 0 {
+		return runGUI(ctx, nil, stdout, stderr)
+	}
+	if args[0] == "gui" {
+		return runGUI(ctx, args[1:], stdout, stderr)
+	}
+
 	cfg, err := cli.ParseFlags(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {

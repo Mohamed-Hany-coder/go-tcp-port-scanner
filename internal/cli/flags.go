@@ -27,6 +27,7 @@ func ParseFlags(args []string, stderr io.Writer) (config.Config, error) {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: tcpscan -host <host> -ports <ports> [options]")
+		fmt.Fprintln(stderr, "       tcpscan gui [-addr 127.0.0.1:8765] [-no-browser]")
 		fmt.Fprintln(stderr, "\nOptions:")
 		fs.PrintDefaults()
 	}

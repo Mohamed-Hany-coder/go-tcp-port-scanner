@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TCP Port Scanner</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <h1>TCP Port Scanner</h1>
+  <div class="tabs" role="tablist" aria-label="Mode">
+    <button type="button" role="tab" id="tab-scan" aria-controls="view-scan" aria-selected="true">Scan</button>
+    <button type="button" role="tab" id="tab-compare" aria-controls="view-compare" aria-selected="false" tabindex="-1">Compare algorithms</button>
+  </div>
+</header>
+
+<div class="layout">
+  <form id="form" class="panel" novalidate>
+    <fieldset id="settings">
+      <legend class="sr">Scan settings</legend>
+
+      <label for="target">Target</label>
+      <select id="target"><option value="">Real host</option></select>
+      <div id="host-field">
+        <label for="host">Address or hostname</label>
+        <input id="host" class="text" value="127.0.0.1" autocomplete="off" spellcheck="false">
+        <p class="hint">127.0.0.1 is this computer. Only scan hosts you own or have permission to scan.</p>
+      </div>
+      <p id="simulate-hint" class="hint" hidden></p>
+
+      <label for="ports">Ports</label>
+      <input id="ports" class="text" value="1-1024" autocomplete="off" spellcheck="false">
+      <div class="presets" role="group" aria-label="Port presets">
+        <button type="button" class="button" data-preset="common">Common</button>
+        <button type="button" class="button" data-preset="1-1024">1–1024</button>
+        <button type="button" class="button" data-preset="1-65535">All 65,535</button>
+      </div>
+
+      <div id="algorithm-radios" class="choices" role="radiogroup" aria-labelledby="algorithm-label">
+        <span id="algorithm-label" class="label">Algorithm</span>
+      </div>
+      <div id="algorithm-checks" class="choices" role="group" aria-labelledby="compare-label" hidden>
+        <span id="compare-label" class="label">Algorithms to compare</span>
+      </div>
+
+      <details>
+        <summary>More settings</summary>
+        <label for="order">Port order</label>
+        <select id="order"></select>
+        <label for="workers">Maximum ports at once</label>
+        <input id="workers" class="text" type="number" min="1">
+        <label for="timeout">Timeout per attempt (ms)</label>
+        <input id="timeout" class="text" type="number">
+        <label for="retries">Retries after a timeout</label>
+        <input id="retries" class="text" type="number" min="0">
+      </details>
+    </fieldset>
+
+    <p id="estimate" class="hint" hidden></p>
+    <p id="form-error" class="error" role="alert" hidden></p>
+    <button type="submit" id="start" class="primary">Start scan</button>
+    <button type="button" id="stop" class="primary stop" hidden>Stop</button>
+  </form>
+
+  <main>
+    <section id="view-scan" role="tabpanel" aria-labelledby="tab-scan">
+      <div class="status-row">
+        <h2 id="scan-title">Ready to scan</h2>
+        <p id="scan-status" aria-live="polite">Choose a target and press Start scan.</p>
+      </div>
+      <div class="progress" id="progress" role="progressbar" aria-label="Scan progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
+
+      <dl class="tiles">
+        <div><dt>Open</dt><dd id="n-open">–</dd></div>
+        <div><dt>Closed</dt><dd id="n-closed">–</dd></div>
+        <div><dt>No answer</dt><dd id="n-timeout">–</dd></div>
+        <div><dt>Errors</dt><dd id="n-error">–</dd></div>
+        <div><dt>Time</dt><dd id="n-time">–</dd></div>
+        <div><dt>Ports per second</dt><dd id="n-speed">–</dd></div>
+      </dl>
+
+      <section class="card">
+        <div class="card-head">
+          <h3>Port map</h3>
+          <ul class="legend" id="legend"></ul>
+        </div>
+        <canvas id="map" height="1" tabindex="0" role="img" aria-label="Port map. Use the arrow keys to inspect ports. The results table below lists the same data."></canvas>
+        <p class="hint">One square per port, lowest port first. Point at a square for details.</p>
+      </section>
+
+      <section class="card" id="activity" hidden>
+        <div class="card-head">
+          <h3>Ports being checked at once</h3>
+          <ul class="legend">
+            <li><i class="line running"></i>Running</li>
+            <li><i class="line allowed"></i>Allowed by the algorithm</li>
+          </ul>
+        </div>
+        <div id="activity-chart" class="chart"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h3>Results</h3>
+          <div class="tools">
+            <select id="filter" aria-label="Status to show">
+              <option value="OPEN">Open</option>
+              <option value="CLOSED">Closed</option>
+              <option value="TIMEOUT">No answer</option>
+              <option value="ERROR">Errors</option>
+              <option value="">All</option>
+            </select>
+            <input id="search" class="text" type="search" aria-label="Search port or service" placeholder="Search port or service">
+            <button type="button" class="button" id="csv" disabled>Export CSV</button>
+            <button type="button" class="button" id="json" disabled>Export JSON</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th aria-sort="ascending"><button type="button" data-sort="port">Port</button></th>
+              <th><button type="button" data-sort="service">Usual service</button></th>
+              <th><button type="button" data-sort="status">Status</button></th>
+              <th class="num"><button type="button" data-sort="ms">Response time</button></th>
+              <th class="num"><button type="button" data-sort="attempts">Attempts</button></th>
+              <th>Details</th>
+            </tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="table-note" class="hint">Results appear here during a scan.</p>
+        <button type="button" class="button" id="more" hidden>Show more</button>
+      </section>
+    </section>
+
+    <section id="view-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
+      <div class="status-row">
+        <h2 id="compare-title">Compare algorithms</h2>
+        <p id="compare-status" aria-live="polite">Runs each algorithm on the same target, one after another. Simulated targets show the differences best.</p>
+      </div>
+      <ul class="legend" id="compare-legend"></ul>
+      <div id="cards" class="cards"></div>
+      <div id="compare-results" hidden>
+        <section class="card"><h3>Time taken (shorter is better)</h3><div id="bars-time" class="bars"></div></section>
+        <section class="card"><h3>Open ports found</h3><div id="bars-open" class="bars"></div></section>
+        <section class="card">
+          <h3>Details</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr>
+                <th>Algorithm</th><th class="num">Time</th><th class="num">Open</th><th class="num">Missed</th>
+                <th class="num">Closed</th><th class="num">No answer</th><th class="num">Most at once</th>
+              </tr></thead>
+              <tbody id="compare-rows"></tbody>
+            </table>
+          </div>
+          <p class="hint">Missed counts open ports that another algorithm in this comparison found.</p>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="tooltip" class="tooltip" hidden></div>
+</body>
+</html>

@@ -17,13 +17,34 @@ A modular, concurrent TCP Connect port scanner written in Go using only the Go s
 - **Flexible Target Input:** Supports IPv4 addresses, IPv6 addresses, and DNS hostnames (with upfront single-shot DNS resolution).
 - **Rich Port Specifications:** Parses single ports, comma-separated lists, inclusive ranges, and mixed combinations with deduplication and ascending sorting.
 - **Four Scheduling Algorithms:** `sequential`, `batch`, `pool`, and `adaptive` (`-algorithm`), with three port orders (`-order`).
+- **Graphical Interface:** A local web page with a live port map, results table, export, and an algorithm comparison. Built into the same program.
 - **Live Results:** `-live` shows open ports and progress while the scan runs.
 - **Bounded Concurrency:** Configurable worker pool size (`-workers`) prevents unbounded goroutine creation.
 - **Context-Aware Timeouts & Signals:** Per-attempt timeouts via `net.Dialer.DialContext` and graceful `SIGINT`/`SIGTERM` cancellation.
 - **Accurate Outcome Classification:** Distinguishes `OPEN`, `CLOSED` (explicit `ECONNREFUSED`/`WSAECONNREFUSED`), `TIMEOUT`, `UNREACHABLE` (no route to the target), `ERROR`, and `CANCELED` (not scanned because the scan stopped).
 - **Automatic Retries:** Ports that time out are tried again (`-retries`), so one lost packet does not hide an open port.
 - **Dual Output Formats:** Aligned terminal report (`text`) and machine-readable `json` output with latency metrics and summary statistics.
-- **Zero External Dependencies:** Built exclusively on the Go standard library.
+- **Zero External Dependencies:** Built exclusively on the Go standard library. The interface uses plain HTML, CSS, and JavaScript.
+
+---
+
+## Graphical Interface
+
+Double-click the program, or run it without arguments:
+
+```bash
+go run ./cmd/tcpscan
+```
+
+The interface opens in your browser at `http://127.0.0.1:8765`. Press Ctrl+C in the terminal to stop it.
+
+- **Scan** shows every port as a square that is colored in as results arrive, plus a chart of how many ports are checked at once, a searchable results table, and CSV and JSON export.
+- **Compare algorithms** runs the chosen algorithms one after another on the same target and charts their time and the open ports each one found.
+- **Simulated targets** (firewalled, overloaded, partly filtered, responsive) show the differences between algorithms without sending any network traffic.
+
+Options: `tcpscan gui -addr 127.0.0.1:9000` selects another port, and `-no-browser` does not open the browser.
+
+The server accepts connections only from this computer. It also rejects requests from other websites (cross-origin requests and DNS rebinding), so a web page you visit cannot start scans.
 
 ---
 
@@ -66,7 +87,7 @@ go test -run "^$" -bench Algorithms ./internal/scanner
 ## Technology Stack
 
 - **Language:** Go `1.27.4`
-- **Standard Library:** `net`, `net/netip`, `context`, `sync`, `flag`, `encoding/json`, `time`, `os/signal`, `syscall`, `testing`
+- **Standard Library:** `net`, `net/http`, `net/netip`, `embed`, `context`, `sync`, `flag`, `encoding/json`, `time`, `os/signal`, `syscall`, `testing`
 - **CI / Automation:** GitHub Actions, `gofmt`, `go vet`, Go race detector (`-race`), `Makefile`
 
 ---
@@ -83,12 +104,18 @@ The codebase follows an acyclic package structure where networking logic never d
 6. **`internal/scanner`** (`scanner.go`, `probe.go`, `errno_*.go`): Resolves hostnames once, schedules probes with the selected algorithm (`strategy.go`, `adaptive.go`), probes each port with `DialContext`, closes open connections immediately, classifies errors cross-platform, and collects results over `resultsCh`, passing each one to an optional live observer.
 7. **`internal/output`** (`text.go`, `json.go`, `live.go`): Renders sorted reports and summary counts to any `io.Writer`.
 
+8. **`internal/web`** (`server.go`, `static/`): Serves the graphical interface and streams live results to it, one JSON message per line.
+9. **`internal/simnet`** (`simnet.go`): Simulates targets for tests and for the interface's simulated scans.
+
 ### Architecture Diagram
 
 ```mermaid
 flowchart TD
     User["User CLI"] --> Main["cmd/tcpscan (main.go)"]
     Main --> CLI["internal/cli (ParseFlags)"]
+    Main --> Web["internal/web (Graphical interface)"]
+    Browser["Browser"] <--> Web
+    Web --> Scanner
     CLI --> Ports["internal/ports (Parse)"]
     CLI --> Config["internal/config (Validate)"]
     Main --> Scanner["internal/scanner (Worker Pool)"]
@@ -111,16 +138,20 @@ go-tcp-port-scanner/
 │       └── ci.yml
 ├── cmd/
 │   └── tcpscan/
+│       ├── gui.go
+│       ├── gui_test.go
 │       ├── main.go
 │       └── main_test.go
 ├── internal/
 │   ├── cli/
 │   │   ├── doc.go
 │   │   ├── flags.go
-│   │   └── flags_test.go
+│   │   ├── flags_test.go
+│   │   └── gui.go
 │   ├── config/
 │   │   ├── doc.go
 │   │   ├── algorithm.go
+│   │   ├── algorithm_test.go
 │   │   ├── config.go
 │   │   └── config_test.go
 │   ├── output/
@@ -135,27 +166,38 @@ go-tcp-port-scanner/
 │   │   ├── order.go
 │   │   ├── order_test.go
 │   │   ├── parse.go
-│   │   └── parse_test.go
+│   │   ├── parse_test.go
+│   │   └── services.go
 │   ├── results/
 │   │   ├── doc.go
 │   │   ├── result.go
 │   │   └── result_test.go
-│   └── scanner/
-│       ├── accuracy_test.go
-│       ├── adaptive.go
-│       ├── dialer_unix.go
-│       ├── dialer_windows.go
-│       ├── doc.go
-│       ├── errno_unix.go
-│       ├── errno_unix_test.go
-│       ├── errno_windows.go
-│       ├── errno_windows_test.go
-│       ├── probe.go
-│       ├── probe_test.go
-│       ├── scanner.go
-│       ├── scanner_test.go
-│       ├── strategy.go
-│       └── strategy_test.go
+│   ├── scanner/
+│   │   ├── accuracy_test.go
+│   │   ├── adaptive.go
+│   │   ├── dialer_unix.go
+│   │   ├── dialer_windows.go
+│   │   ├── doc.go
+│   │   ├── errno_unix.go
+│   │   ├── errno_unix_test.go
+│   │   ├── errno_windows.go
+│   │   ├── errno_windows_test.go
+│   │   ├── probe.go
+│   │   ├── probe_test.go
+│   │   ├── scanner.go
+│   │   ├── scanner_test.go
+│   │   ├── strategy.go
+│   │   └── strategy_test.go
+│   ├── simnet/
+│   │   └── simnet.go
+│   └── web/
+│       ├── server.go
+│       ├── server_test.go
+│       └── static/
+│           ├── app.js
+│           ├── icon.svg
+│           ├── index.html
+│           └── style.css
 ├── .gitignore
 ├── Makefile
 ├── README.md
@@ -380,6 +422,8 @@ make cover
 make vet
 make fmt-check
 ```
+
+GitHub Actions runs the formatting check, `go vet`, all tests, and the race detector on every push and pull request, on both Linux and Windows. Windows matters because it reports refused connections differently (see `dialer_windows.go`).
 
 ---
 

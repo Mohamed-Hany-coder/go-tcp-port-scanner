@@ -6,56 +6,19 @@ import (
 	"fmt"
 	"net"
 	"slices"
-	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/config"
 	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/results"
+	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/simnet"
 )
 
-// simNetwork is a simulated target. Used inside a synctest bubble it runs on a
-// virtual clock, so comparisons are repeatable and finish almost instantly.
-type simNetwork struct {
-	rtt      time.Duration
-	open     map[int]bool
-	filtered func(port int) bool // ports that never answer
-	capacity int64               // simultaneous packets before loss; 0 = unlimited
-
-	inTransit atomic.Int64
-	packets   atomic.Int64
-}
-
-func (n *simNetwork) DialContext(ctx context.Context, _, address string) (net.Conn, error) {
-	_, portText, _ := net.SplitHostPort(address)
-	port, _ := strconv.Atoi(portText)
-	n.packets.Add(1)
-
-	lost := n.filtered != nil && n.filtered(port)
-	if !lost {
-		lost = n.inTransit.Add(1) > n.capacity && n.capacity > 0
-		if lost {
-			n.inTransit.Add(-1)
-		}
-	}
-	if lost {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	defer n.inTransit.Add(-1)
-
-	select {
-	case <-time.After(n.rtt):
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if n.open[port] {
-		return &stubConn{}, nil
-	}
-	return nil, errRefusedForTest
+// isOpen returns a lookup that reports whether a port is one of list.
+func isOpen(list ...int) func(int) bool {
+	return func(port int) bool { return slices.Contains(list, port) }
 }
 
 func portRange(first, last int) []int {
@@ -75,7 +38,7 @@ func simConfig(algorithm config.Algorithm, ports []int, workers int) config.Conf
 }
 
 // simulate scans a fresh simulated network and returns the report.
-func simulate(t *testing.T, cfg config.Config, build func() *simNetwork) results.Report {
+func simulate(t *testing.T, cfg config.Config, build func() *simnet.Network) results.Report {
 	t.Helper()
 	var report results.Report
 	synctest.Test(t, func(t *testing.T) {
@@ -95,11 +58,11 @@ func TestEveryAlgorithmFindsTheSamePorts(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%s", algorithm, order), func(t *testing.T) {
 				cfg := simConfig(algorithm, scanned, 20)
 				cfg.Order = order
-				report := simulate(t, cfg, func() *simNetwork {
-					return &simNetwork{
-						rtt:      10 * time.Millisecond,
-						open:     map[int]bool{22: true, 80: true, 300: true},
-						filtered: func(port int) bool { return port%50 == 1 },
+				report := simulate(t, cfg, func() *simnet.Network {
+					return &simnet.Network{
+						RTT:      10 * time.Millisecond,
+						Open:     isOpen(22, 80, 300),
+						Filtered: func(port int) bool { return port%50 == 1 },
 					}
 				})
 				want := results.Summary{Open: 3, Closed: 291, Timeout: 6, Total: 300}
@@ -127,28 +90,25 @@ func TestEveryAlgorithmFindsTheSamePorts(t *testing.T) {
 //
 //	go test -v -run TestAlgorithmComparison ./internal/scanner
 func TestAlgorithmComparison(t *testing.T) {
-	open := map[int]bool{}
-	for port := 20; port <= 1000; port += 20 {
-		open[port] = true // 50 open ports
-	}
+	open := func(port int) bool { return port%20 == 0 } // 50 open ports
 	scenarios := []struct {
 		name   string
 		rounds int // averaged, because packet loss depends on goroutine scheduling
-		build  func() *simNetwork
+		build  func() *simnet.Network
 	}{
-		{"responsive host", 1, func() *simNetwork {
-			return &simNetwork{rtt: 20 * time.Millisecond, open: open}
+		{"responsive host", 1, func() *simnet.Network {
+			return &simnet.Network{RTT: 20 * time.Millisecond, Open: open}
 		}},
-		{"1 in 10 filtered", 1, func() *simNetwork {
-			return &simNetwork{rtt: 20 * time.Millisecond, open: open,
-				filtered: func(port int) bool { return port%10 == 5 }}
+		{"1 in 10 filtered", 1, func() *simnet.Network {
+			return &simnet.Network{RTT: 20 * time.Millisecond, Open: open,
+				Filtered: func(port int) bool { return port%10 == 5 }}
 		}},
-		{"firewalled host", 1, func() *simNetwork {
-			return &simNetwork{rtt: 20 * time.Millisecond, open: open,
-				filtered: func(port int) bool { return !open[port] }}
+		{"firewalled host", 1, func() *simnet.Network {
+			return &simnet.Network{RTT: 20 * time.Millisecond, Open: open,
+				Filtered: func(port int) bool { return !open(port) }}
 		}},
-		{"overloaded host", 40, func() *simNetwork {
-			return &simNetwork{rtt: 20 * time.Millisecond, open: open, capacity: 30}
+		{"overloaded host", 40, func() *simnet.Network {
+			return &simnet.Network{RTT: 20 * time.Millisecond, Open: open, Capacity: 30}
 		}},
 	}
 
@@ -202,7 +162,7 @@ func TestEveryAlgorithmStopsWhenCanceled(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 2500*time.Millisecond)
 				defer cancel()
-				network := &simNetwork{filtered: func(int) bool { return true }}
+				network := &simnet.Network{Filtered: func(int) bool { return true }}
 				start := time.Now()
 
 				report, err := New(network, nil).Scan(ctx, simConfig(algorithm, portRange(1, 500), 10))
@@ -224,7 +184,7 @@ func TestScanLiveReportsEachPortOnce(t *testing.T) {
 	for _, algorithm := range config.Algorithms() {
 		t.Run(string(algorithm), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				network := &simNetwork{rtt: time.Millisecond, open: map[int]bool{7: true}}
+				network := &simnet.Network{RTT: time.Millisecond, Open: isOpen(7)}
 				var seen []int
 				_, err := New(network, nil).ScanLive(t.Context(), simConfig(algorithm, portRange(1, 60), 8), func(p Progress) {
 					seen = append(seen, p.Result.Port)
@@ -311,7 +271,7 @@ func TestAdaptiveDetectsOverloadWhenEveryRetryIsLost(t *testing.T) {
 
 func TestAdaptiveRechecksOnlyASampleOfFilteredPorts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		network := &simNetwork{rtt: time.Millisecond, filtered: func(port int) bool { return port > 100 }}
+		network := &simnet.Network{RTT: time.Millisecond, Filtered: func(port int) bool { return port > 100 }}
 		report, err := New(network, nil).Scan(t.Context(), simConfig(config.AlgorithmAdaptive, portRange(1, 400), 50))
 		if err != nil {
 			t.Fatalf("Scan returned unexpected error: %v", err)
@@ -320,7 +280,7 @@ func TestAdaptiveRechecksOnlyASampleOfFilteredPorts(t *testing.T) {
 			t.Fatalf("Summary = %+v, want %+v", report.Summary, want)
 		}
 		// 100 answers, 300 ports tried twice, and 10 sampled ports tried twice more.
-		if got := network.packets.Load(); got != 100+300*2+10*2 {
+		if got := network.Packets(); got != 100+300*2+10*2 {
 			t.Errorf("sent %d packets, want 720", got)
 		}
 	})

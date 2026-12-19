@@ -43,7 +43,7 @@ func TestCommonFirst(t *testing.T) {
 
 func TestCommonPortsAreValidAndUnique(t *testing.T) {
 	seen := map[int]bool{}
-	for _, port := range commonPorts {
+	for _, port := range Common() {
 		if port < MinPort || port > MaxPort || seen[port] {
 			t.Errorf("common port %d is invalid or repeated", port)
 		}
