@@ -38,6 +38,9 @@ func New(dialer Dialer, resolver Resolver) *Scanner {
 
 // Scan executes a bounded concurrent TCP Connect scan for every port in cfg.Ports
 // and returns a sorted Report with aggregated summary statistics.
+//
+// If ctx ends early, the context error is returned together with a Report that
+// still lists every requested port: ports that were not probed are CANCELED.
 func (s *Scanner) Scan(ctx context.Context, cfg config.Config) (results.Report, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -50,6 +53,9 @@ func (s *Scanner) Scan(ctx context.Context, cfg config.Config) (results.Report, 
 	startedAt := time.Now()
 	dialHost, resolvedIP, err := s.resolveTarget(ctx, cfg.Host)
 	if err != nil {
+		if ctx.Err() != nil {
+			return buildReport(cfg, "", startedAt, markUnscanned(nil, cfg.Ports, ctx.Err())), ctx.Err()
+		}
 		return results.Report{}, err
 	}
 
@@ -82,7 +88,7 @@ func (s *Scanner) Scan(ctx context.Context, cfg config.Config) (results.Report, 
 					if !ok {
 						return
 					}
-					resultsCh <- s.prober.Probe(ctx, dialHost, port, cfg.Timeout)
+					resultsCh <- s.prober.ProbeWithRetry(ctx, dialHost, port, cfg.Timeout, cfg.Retries)
 				}
 			}
 		}()
@@ -99,25 +105,48 @@ func (s *Scanner) Scan(ctx context.Context, cfg config.Config) (results.Report, 
 		collected = append(collected, res)
 	}
 
-	results.SortResults(collected)
+	ctxErr := ctx.Err()
+	if ctxErr != nil {
+		collected = markUnscanned(collected, cfg.Ports, ctxErr)
+	}
 
-	report := results.Report{
+	report := buildReport(cfg, resolvedIP, startedAt, collected)
+	// A cancellation that arrives after the last port finished changed nothing.
+	if report.Summary.Canceled > 0 {
+		return report, ctxErr
+	}
+	return report, nil
+}
+
+// markUnscanned appends a CANCELED result for every requested port that has none.
+func markUnscanned(collected []results.PortResult, requested []int, err error) []results.PortResult {
+	seen := make(map[int]struct{}, len(collected))
+	for _, r := range collected {
+		seen[r.Port] = struct{}{}
+	}
+	for _, port := range requested {
+		if _, ok := seen[port]; !ok {
+			seen[port] = struct{}{}
+			collected = append(collected, canceledResult(port, err))
+		}
+	}
+	return collected
+}
+
+func buildReport(cfg config.Config, resolvedIP string, startedAt time.Time, collected []results.PortResult) results.Report {
+	results.SortResults(collected)
+	return results.Report{
 		Target:     cfg.Host,
 		ResolvedIP: resolvedIP,
 		PortsSpec:  cfg.PortsSpec,
 		Workers:    cfg.Workers,
 		Timeout:    cfg.Timeout,
+		Retries:    cfg.Retries,
 		StartedAt:  startedAt,
 		Duration:   time.Since(startedAt),
 		Results:    collected,
 		Summary:    results.CalculateSummary(collected),
 	}
-
-	if err := ctx.Err(); err != nil {
-		return report, err
-	}
-
-	return report, nil
 }
 
 func (s *Scanner) resolveTarget(ctx context.Context, host string) (string, string, error) {

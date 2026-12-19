@@ -14,6 +14,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Workers != 100 {
 		t.Fatalf("DefaultConfig().Workers = %d, want 100", cfg.Workers)
 	}
+	if cfg.Retries != 1 {
+		t.Fatalf("DefaultConfig().Retries = %d, want 1", cfg.Retries)
+	}
 	if cfg.Format != FormatText {
 		t.Fatalf("DefaultConfig().Format = %q, want %q", cfg.Format, FormatText)
 	}

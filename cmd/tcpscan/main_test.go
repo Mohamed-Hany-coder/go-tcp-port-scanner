@@ -181,6 +181,11 @@ func TestIntegrationCLIErrorCases(t *testing.T) {
 			wantCode: 1,
 		},
 		{
+			name:     "invalid retries",
+			args:     []string{"-host", "127.0.0.1", "-ports", "80", "-retries", "-1"},
+			wantCode: 1,
+		},
+		{
 			name:     "invalid format",
 			args:     []string{"-host", "127.0.0.1", "-ports", "80", "-format", "yaml"},
 			wantCode: 1,
@@ -216,5 +221,8 @@ func TestIntegrationCanceledContext(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "interrupted") {
 		t.Errorf("expected interruption notice on stderr, got: %s", stderr.String())
+	}
+	if out := stdout.String(); !strings.Contains(out, "Scan canceled before completion.") || strings.Contains(out, "Scan completed.") {
+		t.Errorf("expected report to say the scan was canceled, got:\n%s", out)
 	}
 }

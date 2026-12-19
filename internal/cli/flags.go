@@ -33,6 +33,7 @@ func ParseFlags(args []string, stderr io.Writer) (config.Config, error) {
 	fs.StringVar(&cfg.PortsSpec, "ports", "", "Ports or ranges to scan, e.g. 80, 22,80,443, 1-1024 (required)")
 	fs.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "TCP connection timeout (e.g. 500ms, 1s)")
 	fs.IntVar(&cfg.Workers, "workers", cfg.Workers, "Number of concurrent workers")
+	fs.IntVar(&cfg.Retries, "retries", cfg.Retries, "Extra attempts for ports that time out (0-10)")
 	fs.StringVar(&formatStr, "format", formatStr, "Output format: text or json")
 
 	if err := fs.Parse(args); err != nil {

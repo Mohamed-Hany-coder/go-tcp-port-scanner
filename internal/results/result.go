@@ -16,28 +16,34 @@ const (
 	StatusClosed Status = "CLOSED"
 	// StatusTimeout indicates the connection attempt exceeded the timeout deadline.
 	StatusTimeout Status = "TIMEOUT"
+	// StatusUnreachable indicates the network reported no route to the target.
+	StatusUnreachable Status = "UNREACHABLE"
 	// StatusError indicates another network or system error occurred.
 	StatusError Status = "ERROR"
-	// StatusCanceled indicates the probe was interrupted by context cancellation.
+	// StatusCanceled indicates the scan stopped before this port had an outcome.
 	StatusCanceled Status = "CANCELED"
 )
 
 // PortResult stores the probe outcome and measured latency for one TCP port.
+// Attempts is zero when the port was never probed.
 type PortResult struct {
-	Port    int           `json:"port"`
-	Status  Status        `json:"status"`
-	Latency time.Duration `json:"latency_ns"`
-	Error   string        `json:"error,omitempty"`
+	Port     int           `json:"port"`
+	Status   Status        `json:"status"`
+	Latency  time.Duration `json:"latency_ns"`
+	Attempts int           `json:"attempts"`
+	Error    string        `json:"error,omitempty"`
 }
 
-// Summary aggregates counts across all scanned ports in a Report.
+// Summary aggregates counts across all ports in a Report. Total counts only
+// ports with an outcome, so it excludes Canceled.
 type Summary struct {
-	Open     int `json:"open"`
-	Closed   int `json:"closed"`
-	Timeout  int `json:"timeout"`
-	Errors   int `json:"errors"`
-	Canceled int `json:"canceled,omitempty"`
-	Total    int `json:"total_scanned"`
+	Open        int `json:"open"`
+	Closed      int `json:"closed"`
+	Timeout     int `json:"timeout"`
+	Unreachable int `json:"unreachable"`
+	Errors      int `json:"errors"`
+	Canceled    int `json:"canceled,omitempty"`
+	Total       int `json:"total_scanned"`
 }
 
 // Report contains the configuration metadata, individual port results,
@@ -48,6 +54,7 @@ type Report struct {
 	PortsSpec  string        `json:"ports_spec"`
 	Workers    int           `json:"workers"`
 	Timeout    time.Duration `json:"timeout_ns"`
+	Retries    int           `json:"retries"`
 	StartedAt  time.Time     `json:"started_at"`
 	Duration   time.Duration `json:"duration_ns"`
 	Results    []PortResult  `json:"results"`
@@ -65,13 +72,15 @@ func CalculateSummary(portResults []PortResult) Summary {
 			s.Closed++
 		case StatusTimeout:
 			s.Timeout++
+		case StatusUnreachable:
+			s.Unreachable++
 		case StatusCanceled:
 			s.Canceled++
 		default:
 			s.Errors++
 		}
 	}
-	s.Total = len(portResults)
+	s.Total = len(portResults) - s.Canceled
 	return s
 }
 

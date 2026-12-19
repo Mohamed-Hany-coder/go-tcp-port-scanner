@@ -12,6 +12,7 @@ func TestCalculateSummary(t *testing.T) {
 		{Port: 443, Status: StatusOpen, Latency: 3 * time.Millisecond},
 		{Port: 8080, Status: StatusTimeout, Latency: time.Second, Error: "i/o timeout"},
 		{Port: 9000, Status: StatusError, Latency: time.Millisecond, Error: "network unreachable"},
+		{Port: 9002, Status: StatusUnreachable, Latency: time.Millisecond, Error: "no route to host"},
 		{Port: 9001, Status: StatusCanceled, Latency: time.Millisecond, Error: "context canceled"},
 	}
 
@@ -31,6 +32,10 @@ func TestCalculateSummary(t *testing.T) {
 	if got.Canceled != 1 {
 		t.Errorf("Canceled = %d, want 1", got.Canceled)
 	}
+	if got.Unreachable != 1 {
+		t.Errorf("Unreachable = %d, want 1", got.Unreachable)
+	}
+	// The canceled port has no outcome, so it does not count as scanned.
 	if got.Total != 6 {
 		t.Errorf("Total = %d, want 6", got.Total)
 	}

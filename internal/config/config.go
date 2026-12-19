@@ -13,6 +13,10 @@ const (
 	DefaultTimeout = time.Second
 	// DefaultWorkers is the default number of concurrent worker goroutines.
 	DefaultWorkers = 100
+	// DefaultRetries is the default number of extra attempts after a timeout.
+	DefaultRetries = 1
+	// MaxRetries is the largest accepted retry count.
+	MaxRetries = 10
 	// DefaultFormat is the default output format.
 	DefaultFormat = FormatText
 
@@ -42,15 +46,17 @@ type Config struct {
 	Ports     []int
 	Timeout   time.Duration
 	Workers   int
+	Retries   int
 	Format    OutputFormat
 }
 
 // DefaultConfig returns a Config populated with default timeout, worker count,
-// and output format.
+// retry count, and output format.
 func DefaultConfig() Config {
 	return Config{
 		Timeout: DefaultTimeout,
 		Workers: DefaultWorkers,
+		Retries: DefaultRetries,
 		Format:  DefaultFormat,
 	}
 }
@@ -73,6 +79,9 @@ func (c Config) Validate() error {
 	}
 	if c.Workers <= 0 {
 		return fmt.Errorf("workers must be greater than zero, got %d", c.Workers)
+	}
+	if c.Retries < 0 || c.Retries > MaxRetries {
+		return fmt.Errorf("retries must be between 0 and %d, got %d", MaxRetries, c.Retries)
 	}
 	if !c.Format.IsValid() {
 		return fmt.Errorf("unsupported output format %q: must be %q or %q", c.Format, FormatText, FormatJSON)

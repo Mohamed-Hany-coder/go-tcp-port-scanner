@@ -16,6 +16,7 @@ type jsonConfig struct {
 	Workers   int     `json:"workers"`
 	Timeout   string  `json:"timeout"`
 	TimeoutMS float64 `json:"timeout_ms"`
+	Retries   int     `json:"retries"`
 }
 
 type jsonResult struct {
@@ -23,6 +24,7 @@ type jsonResult struct {
 	Status    results.Status `json:"status"`
 	Latency   string         `json:"latency"`
 	LatencyMS float64        `json:"latency_ms"`
+	Attempts  int            `json:"attempts"`
 	Error     string         `json:"error,omitempty"`
 }
 
@@ -55,6 +57,7 @@ func WriteJSON(w io.Writer, report results.Report) error {
 			Status:    r.Status,
 			Latency:   formatLatency(r.Latency),
 			LatencyMS: durationMillis(r.Latency),
+			Attempts:  r.Attempts,
 			Error:     r.Error,
 		})
 	}
@@ -72,6 +75,7 @@ func WriteJSON(w io.Writer, report results.Report) error {
 			Workers:   report.Workers,
 			Timeout:   report.Timeout.String(),
 			TimeoutMS: durationMillis(report.Timeout),
+			Retries:   report.Retries,
 		},
 		StartedAt:  startedAt,
 		Duration:   formatLatency(report.Duration),

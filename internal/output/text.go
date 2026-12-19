@@ -39,6 +39,7 @@ func WriteText(w io.Writer, report results.Report) error {
 	fmt.Fprintf(&b, "Ports: %s\n", report.PortsSpec)
 	fmt.Fprintf(&b, "Workers: %d\n", report.Workers)
 	fmt.Fprintf(&b, "Timeout: %s\n", report.Timeout)
+	fmt.Fprintf(&b, "Retries: %d\n", report.Retries)
 	if report.Duration > 0 {
 		fmt.Fprintf(&b, "Duration: %s\n", formatLatency(report.Duration))
 	}
@@ -48,10 +49,13 @@ func WriteText(w io.Writer, report results.Report) error {
 	fmt.Fprintf(&b, "%-10s %-15s %s\n", "PORT", "STATUS", "LATENCY")
 	b.WriteString(sectionLine + "\n")
 
-	if len(sorted) == 0 {
+	if summary.Total == 0 {
 		b.WriteString("(no ports scanned)\n")
 	} else {
 		for _, r := range sorted {
+			if r.Status == results.StatusCanceled {
+				continue // Counted in the summary; there is no outcome to show.
+			}
 			if r.Error != "" {
 				fmt.Fprintf(&b, "%-10d %-15s %-12s (%s)\n", r.Port, r.Status, formatLatency(r.Latency), r.Error)
 			} else {
@@ -65,6 +69,7 @@ func WriteText(w io.Writer, report results.Report) error {
 	fmt.Fprintf(&b, "%-18s%d\n", "Open:", summary.Open)
 	fmt.Fprintf(&b, "%-18s%d\n", "Closed:", summary.Closed)
 	fmt.Fprintf(&b, "%-18s%d\n", "Timeout:", summary.Timeout)
+	fmt.Fprintf(&b, "%-18s%d\n", "Unreachable:", summary.Unreachable)
 	fmt.Fprintf(&b, "%-18s%d\n", "Errors:", summary.Errors)
 	if summary.Canceled > 0 {
 		fmt.Fprintf(&b, "%-18s%d\n", "Canceled:", summary.Canceled)

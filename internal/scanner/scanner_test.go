@@ -204,8 +204,11 @@ func TestScannerContextCancellationAndNoLeak(t *testing.T) {
 	if inFlight.Load() != 0 {
 		t.Fatalf("in-flight dials after Scan returned = %d, want 0", inFlight.Load())
 	}
-	if report.Summary.Total != len(report.Results) {
-		t.Fatalf("Summary.Total = %d, len(Results) = %d", report.Summary.Total, len(report.Results))
+	if len(report.Results) != len(portList) {
+		t.Fatalf("len(Results) = %d, want every requested port (%d)", len(report.Results), len(portList))
+	}
+	if report.Summary.Total != 0 || report.Summary.Canceled != len(portList) {
+		t.Fatalf("Summary = %+v, want 0 scanned and %d canceled", report.Summary, len(portList))
 	}
 	for _, r := range report.Results {
 		if r.Status != results.StatusCanceled {

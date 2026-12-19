@@ -8,7 +8,7 @@ A modular, concurrent TCP Connect port scanner written in Go using only the Go s
 
 - Demonstrate clean, idiomatic Go architecture with strict separation between CLI parsing, configuration validation, port parsing, network probing, and output presentation.
 - Implement a bounded worker pool using goroutines, channels, `sync.WaitGroup`, and `context.Context` without goroutine leaks or race conditions.
-- Perform accurate TCP Connect (`connect()`) classification (`OPEN`, `CLOSED`, `TIMEOUT`, `ERROR`, `CANCELED`) rather than treating all failed dials as closed.
+- Perform accurate TCP Connect (`connect()`) classification (`OPEN`, `CLOSED`, `TIMEOUT`, `UNREACHABLE`, `ERROR`, `CANCELED`) rather than treating all failed dials as closed.
 
 ---
 
@@ -18,7 +18,8 @@ A modular, concurrent TCP Connect port scanner written in Go using only the Go s
 - **Rich Port Specifications:** Parses single ports, comma-separated lists, inclusive ranges, and mixed combinations with deduplication and ascending sorting.
 - **Bounded Concurrency:** Configurable worker pool size (`-workers`) prevents unbounded goroutine creation.
 - **Context-Aware Timeouts & Signals:** Per-attempt timeouts via `net.Dialer.DialContext` and graceful `SIGINT`/`SIGTERM` cancellation.
-- **Accurate Outcome Classification:** Distinguishes `OPEN`, `CLOSED` (explicit `ECONNREFUSED`/`WSAECONNREFUSED`), `TIMEOUT`, `ERROR`, and `CANCELED`.
+- **Accurate Outcome Classification:** Distinguishes `OPEN`, `CLOSED` (explicit `ECONNREFUSED`/`WSAECONNREFUSED`), `TIMEOUT`, `UNREACHABLE` (no route to the target), `ERROR`, and `CANCELED` (not scanned because the scan stopped).
+- **Automatic Retries:** Ports that time out are tried again (`-retries`), so one lost packet does not hide an open port.
 - **Dual Output Formats:** Aligned terminal report (`text`) and machine-readable `json` output with latency metrics and summary statistics.
 - **Zero External Dependencies:** Built exclusively on the Go standard library.
 
@@ -97,9 +98,14 @@ go-tcp-port-scanner/
 │   │   ├── result.go
 │   │   └── result_test.go
 │   └── scanner/
+│       ├── accuracy_test.go
+│       ├── dialer_unix.go
+│       ├── dialer_windows.go
 │       ├── doc.go
 │       ├── errno_unix.go
+│       ├── errno_unix_test.go
 │       ├── errno_windows.go
+│       ├── errno_windows_test.go
 │       ├── probe.go
 │       ├── probe_test.go
 │       ├── scanner.go
@@ -190,6 +196,7 @@ go run ./cmd/tcpscan -h
 | `-ports` | `string` | `""` | Yes | Port numbers or ranges to scan (e.g. `80`, `22,80,443`, `1-1024`) |
 | `-timeout` | `duration` | `1s` | No | Per-port TCP connection timeout (must be `> 0`) |
 | `-workers` | `int` | `100` | No | Maximum concurrent worker goroutines (must be `> 0`) |
+| `-retries` | `int` | `1` | No | Extra attempts for ports that time out (`0`-`10`); `0` is fastest |
 | `-format` | `string` | `text` | No | Output format: `text` or `json` |
 
 ---
@@ -224,6 +231,7 @@ Target: 127.0.0.1
 Ports: 18080,18081
 Workers: 10
 Timeout: 500ms
+Retries: 1
 Duration: 3.0ms
 
 --------------------------------------------
@@ -238,6 +246,7 @@ SCAN SUMMARY
 Open:             1
 Closed:           1
 Timeout:          0
+Unreachable:      0
 Errors:           0
 Total scanned:    2
 
@@ -260,7 +269,8 @@ Captured from running `go run ./cmd/tcpscan -host 127.0.0.1 -ports 18080,18081 -
     "ports_spec": "18080,18081",
     "workers": 10,
     "timeout": "500ms",
-    "timeout_ms": 500
+    "timeout_ms": 500,
+    "retries": 1
   },
   "started_at": "2026-12-04T04:13:24.0012468Z",
   "duration": "3.0ms",
@@ -270,19 +280,22 @@ Captured from running `go run ./cmd/tcpscan -host 127.0.0.1 -ports 18080,18081 -
       "port": 18080,
       "status": "OPEN",
       "latency": "3.0ms",
-      "latency_ms": 3
+      "latency_ms": 3,
+      "attempts": 1
     },
     {
       "port": 18081,
       "status": "CLOSED",
       "latency": "3.0ms",
-      "latency_ms": 3
+      "latency_ms": 3,
+      "attempts": 1
     }
   ],
   "summary": {
     "open": 1,
     "closed": 1,
     "timeout": 0,
+    "unreachable": 0,
     "errors": 0,
     "total_scanned": 2
   }
@@ -317,7 +330,7 @@ make fmt-check
 ## Known Limitations
 
 - **Full TCP 3-Way Handshake:** Because `tcpscan` uses standard OS `connect()` (`net.Dialer.DialContext`) rather than raw SYN sockets, each open port completes a full TCP handshake and may be logged by listening target services.
-- **Timeout Ambiguity:** A `TIMEOUT` result indicates no `SYN-ACK` or `RST` arrived before `-timeout` expired—most often due to firewall packet filtering, packet loss, or unreachable routing—and does not prove a port is closed.
+- **Timeout Ambiguity:** A `TIMEOUT` result indicates no `SYN-ACK` or `RST` arrived before `-timeout` expired on any attempt—most often due to firewall packet filtering, packet loss, or unreachable routing—and does not prove a port is closed.
 - **OS Socket & Descriptor Limits:** Very large `-workers` values on large port ranges may encounter OS file-descriptor limits (`ulimit -n` on Linux) or ephemeral port/connection rate limits.
 - **Scope:** Performs TCP Connect port state discovery only; UDP scanning, raw SYN/stealth scanning, OS fingerprinting, and banner grabbing are intentionally omitted.
 
