@@ -35,7 +35,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	s := scanner.New(nil, nil)
-	report, scanErr := s.Scan(ctx, cfg)
+	var observe scanner.Observer
+	if cfg.Live {
+		observe = output.NewLiveWriter(stderr).Observe
+	}
+	report, scanErr := s.ScanLive(ctx, cfg, observe)
 	if scanErr != nil && !errors.Is(scanErr, context.Canceled) {
 		fmt.Fprintf(stderr, "Scan error: %v\n", scanErr)
 		return 1

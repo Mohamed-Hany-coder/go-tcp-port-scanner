@@ -47,14 +47,20 @@ func (p *Prober) ProbeWithRetry(ctx context.Context, host string, port int, time
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	res, _ := p.probeWithRetry(ctx, host, port, func(int) time.Duration { return timeout }, retries)
+	return res
+}
 
+// probeWithRetry is ProbeWithRetry with a timeout chosen separately for each
+// attempt. It also returns the dial error of the last attempt.
+func (p *Prober) probeWithRetry(ctx context.Context, host string, port int, timeoutFor timeoutFunc, retries int) (results.PortResult, error) {
 	for attempt := 1; ; attempt++ {
-		res, err := p.probe(ctx, host, port, timeout)
+		res, err := p.probe(ctx, host, port, timeoutFor(attempt))
 		res.Attempts = attempt
 
 		outOfResources := res.Status == results.StatusError && isResourceLimit(err)
 		if attempt > retries || (res.Status != results.StatusTimeout && !outOfResources) {
-			return res
+			return res, err
 		}
 
 		if outOfResources {
@@ -65,7 +71,7 @@ func (p *Prober) ProbeWithRetry(ctx context.Context, host string, port int, time
 		}
 		if ctx.Err() != nil {
 			// Keep the real outcome already observed instead of discarding it.
-			return res
+			return res, err
 		}
 	}
 }

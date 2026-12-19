@@ -17,6 +17,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Retries != 1 {
 		t.Fatalf("DefaultConfig().Retries = %d, want 1", cfg.Retries)
 	}
+	if cfg.Algorithm != AlgorithmPool || cfg.Order != OrderAscending {
+		t.Fatalf("DefaultConfig() = %q, %q, want pool, ascending", cfg.Algorithm, cfg.Order)
+	}
 	if cfg.Format != FormatText {
 		t.Fatalf("DefaultConfig().Format = %q, want %q", cfg.Format, FormatText)
 	}

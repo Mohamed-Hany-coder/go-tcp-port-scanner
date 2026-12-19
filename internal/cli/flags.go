@@ -20,6 +20,8 @@ func ParseFlags(args []string, stderr io.Writer) (config.Config, error) {
 
 	cfg := config.DefaultConfig()
 	formatStr := string(cfg.Format)
+	algorithmStr := string(cfg.Algorithm)
+	orderStr := string(cfg.Order)
 
 	fs := flag.NewFlagSet("tcpscan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -32,8 +34,11 @@ func ParseFlags(args []string, stderr io.Writer) (config.Config, error) {
 	fs.StringVar(&cfg.Host, "host", "", "Target IP address or hostname (required)")
 	fs.StringVar(&cfg.PortsSpec, "ports", "", "Ports or ranges to scan, e.g. 80, 22,80,443, 1-1024 (required)")
 	fs.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "TCP connection timeout (e.g. 500ms, 1s)")
-	fs.IntVar(&cfg.Workers, "workers", cfg.Workers, "Number of concurrent workers")
+	fs.IntVar(&cfg.Workers, "workers", cfg.Workers, "Maximum number of ports probed at once")
 	fs.IntVar(&cfg.Retries, "retries", cfg.Retries, "Extra attempts for ports that time out (0-10)")
+	fs.StringVar(&algorithmStr, "algorithm", algorithmStr, "Scheduling algorithm: "+config.JoinNames(config.Algorithms()))
+	fs.StringVar(&orderStr, "order", orderStr, "Port order: "+config.JoinNames(config.PortOrders()))
+	fs.BoolVar(&cfg.Live, "live", false, "Show open ports and progress on stderr while scanning")
 	fs.StringVar(&formatStr, "format", formatStr, "Output format: text or json")
 
 	if err := fs.Parse(args); err != nil {
@@ -59,6 +64,8 @@ func ParseFlags(args []string, stderr io.Writer) (config.Config, error) {
 		return config.Config{}, fmt.Errorf("invalid -ports value: %w", err)
 	}
 	cfg.Ports = parsedPorts
+	cfg.Algorithm = config.Algorithm(strings.TrimSpace(algorithmStr))
+	cfg.Order = config.PortOrder(strings.TrimSpace(orderStr))
 	cfg.Format = config.OutputFormat(strings.TrimSpace(formatStr))
 
 	if err := cfg.Validate(); err != nil {

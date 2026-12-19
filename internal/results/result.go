@@ -55,10 +55,14 @@ type Report struct {
 	Workers    int           `json:"workers"`
 	Timeout    time.Duration `json:"timeout_ns"`
 	Retries    int           `json:"retries"`
-	StartedAt  time.Time     `json:"started_at"`
-	Duration   time.Duration `json:"duration_ns"`
-	Results    []PortResult  `json:"results"`
-	Summary    Summary       `json:"summary"`
+	Algorithm  string        `json:"algorithm"`
+	Order      string        `json:"order"`
+	// PeakConcurrency is the highest number of probes that ran at once.
+	PeakConcurrency int           `json:"peak_concurrency"`
+	StartedAt       time.Time     `json:"started_at"`
+	Duration        time.Duration `json:"duration_ns"`
+	Results         []PortResult  `json:"results"`
+	Summary         Summary       `json:"summary"`
 }
 
 // CalculateSummary computes aggregate status counts from a slice of PortResult.

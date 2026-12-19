@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -17,6 +18,10 @@ const (
 	DefaultRetries = 1
 	// MaxRetries is the largest accepted retry count.
 	MaxRetries = 10
+	// DefaultAlgorithm is the default scheduling algorithm.
+	DefaultAlgorithm = AlgorithmPool
+	// DefaultOrder is the default port order.
+	DefaultOrder = OrderAscending
 	// DefaultFormat is the default output format.
 	DefaultFormat = FormatText
 
@@ -39,7 +44,8 @@ func (f OutputFormat) IsValid() bool {
 	return f == FormatText || f == FormatJSON
 }
 
-// Config holds the validated configuration for a TCP port scan.
+// Config holds the validated configuration for a TCP port scan. An empty
+// Algorithm or Order selects the default.
 type Config struct {
 	Host      string
 	PortsSpec string
@@ -47,17 +53,22 @@ type Config struct {
 	Timeout   time.Duration
 	Workers   int
 	Retries   int
+	Algorithm Algorithm
+	Order     PortOrder
+	Live      bool // show results while scanning
 	Format    OutputFormat
 }
 
 // DefaultConfig returns a Config populated with default timeout, worker count,
-// retry count, and output format.
+// retry count, algorithm, port order, and output format.
 func DefaultConfig() Config {
 	return Config{
-		Timeout: DefaultTimeout,
-		Workers: DefaultWorkers,
-		Retries: DefaultRetries,
-		Format:  DefaultFormat,
+		Timeout:   DefaultTimeout,
+		Workers:   DefaultWorkers,
+		Retries:   DefaultRetries,
+		Algorithm: DefaultAlgorithm,
+		Order:     DefaultOrder,
+		Format:    DefaultFormat,
 	}
 }
 
@@ -82,6 +93,12 @@ func (c Config) Validate() error {
 	}
 	if c.Retries < 0 || c.Retries > MaxRetries {
 		return fmt.Errorf("retries must be between 0 and %d, got %d", MaxRetries, c.Retries)
+	}
+	if c.Algorithm != "" && !slices.Contains(Algorithms(), c.Algorithm) {
+		return fmt.Errorf("unknown algorithm %q: must be one of %s", c.Algorithm, JoinNames(Algorithms()))
+	}
+	if c.Order != "" && !slices.Contains(PortOrders(), c.Order) {
+		return fmt.Errorf("unknown port order %q: must be one of %s", c.Order, JoinNames(PortOrders()))
 	}
 	if !c.Format.IsValid() {
 		return fmt.Errorf("unsupported output format %q: must be %q or %q", c.Format, FormatText, FormatJSON)

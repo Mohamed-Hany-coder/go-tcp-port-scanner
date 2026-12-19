@@ -1,14 +1,16 @@
 package scanner
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
 	"net/netip"
-	"sync"
+	"slices"
 	"time"
 
 	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/config"
+	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/ports"
 	"github.com/Mohamed-Hany-coder/go-tcp-port-scanner/internal/results"
 )
 
@@ -36,12 +38,36 @@ func New(dialer Dialer, resolver Resolver) *Scanner {
 	}
 }
 
-// Scan executes a bounded concurrent TCP Connect scan for every port in cfg.Ports
+// Progress describes one finished port and the state of the scan at that moment.
+type Progress struct {
+	Result  results.PortResult
+	Done    int           // ports finished so far
+	Total   int           // ports requested
+	Active  int           // probes running now
+	Limit   int           // probes the algorithm currently allows at once
+	Timeout time.Duration // time currently allowed for a first attempt
+	Elapsed time.Duration
+}
+
+// Observer receives live results in the order ports finish. Calls never overlap.
+// A port can appear a second time when the adaptive algorithm rechecks it; the
+// newer result replaces the older one and Done does not increase.
+// It must return quickly, because the scan waits for it.
+type Observer func(Progress)
+
+// Scan runs ScanLive without live results.
+func (s *Scanner) Scan(ctx context.Context, cfg config.Config) (results.Report, error) {
+	return s.ScanLive(ctx, cfg, nil)
+}
+
+// ScanLive executes a TCP Connect scan for every port in cfg.Ports with the
+// configured algorithm, reports each finished port to observe (which may be nil),
 // and returns a sorted Report with aggregated summary statistics.
 //
 // If ctx ends early, the context error is returned together with a Report that
 // still lists every requested port: ports that were not probed are CANCELED.
-func (s *Scanner) Scan(ctx context.Context, cfg config.Config) (results.Report, error) {
+// Those ports are not sent to observe.
+func (s *Scanner) ScanLive(ctx context.Context, cfg config.Config, observe Observer) (results.Report, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -59,50 +85,46 @@ func (s *Scanner) Scan(ctx context.Context, cfg config.Config) (results.Report, 
 		return results.Report{}, err
 	}
 
-	workerCount := min(cfg.Workers, len(cfg.Ports))
-	jobs := make(chan int, workerCount)
-	resultsCh := make(chan results.PortResult, workerCount)
-
-	// Producer feeds ports into the bounded jobs channel and stops immediately if canceled.
-	go func() {
-		defer close(jobs)
-		for _, port := range cfg.Ports {
-			select {
-			case jobs <- port:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-
-	var wg sync.WaitGroup
-	wg.Add(workerCount)
-	for range workerCount {
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case port, ok := <-jobs:
-					if !ok {
-						return
-					}
-					resultsCh <- s.prober.ProbeWithRetry(ctx, dialHost, port, cfg.Timeout, cfg.Retries)
-				}
-			}
-		}()
+	workers := min(cfg.Workers, len(cfg.Ports))
+	resultsCh := make(chan results.PortResult, workers)
+	r := &run{
+		ctx:     ctx,
+		ports:   orderPorts(cfg.Ports, cfg.Order),
+		workers: workers,
+		timeout: cfg.Timeout,
+		probePort: func(port int, timeoutFor timeoutFunc) (results.PortResult, error) {
+			return s.prober.probeWithRetry(ctx, dialHost, port, timeoutFor, cfg.Retries)
+		},
+		resultsCh: resultsCh,
 	}
+	r.waitPerPort.Store(int64(cfg.Timeout))
 
-	// Close resultsCh only after every worker goroutine has exited.
+	// A strategy returns only after its last probe, so closing here is safe.
 	go func() {
-		wg.Wait()
-		close(resultsCh)
+		defer close(resultsCh)
+		strategyFor(cfg.Algorithm)(r)
 	}()
 
 	collected := make([]results.PortResult, 0, len(cfg.Ports))
+	position := make(map[int]int, len(cfg.Ports)) // index in collected by port
 	for res := range resultsCh {
-		collected = append(collected, res)
+		if i, ok := position[res.Port]; ok {
+			collected[i] = res // a recheck replaced the earlier result
+		} else {
+			position[res.Port] = len(collected)
+			collected = append(collected, res)
+		}
+		if observe != nil && res.Status != results.StatusCanceled {
+			observe(Progress{
+				Result:  res,
+				Done:    len(collected),
+				Total:   len(cfg.Ports),
+				Active:  int(r.active.Load()),
+				Limit:   int(r.limit.Load()),
+				Timeout: time.Duration(r.waitPerPort.Load()),
+				Elapsed: time.Since(startedAt),
+			})
+		}
 	}
 
 	ctxErr := ctx.Err()
@@ -111,6 +133,7 @@ func (s *Scanner) Scan(ctx context.Context, cfg config.Config) (results.Report, 
 	}
 
 	report := buildReport(cfg, resolvedIP, startedAt, collected)
+	report.PeakConcurrency = int(r.peak.Load())
 	// A cancellation that arrives after the last port finished changed nothing.
 	if report.Summary.Canceled > 0 {
 		return report, ctxErr
@@ -142,10 +165,24 @@ func buildReport(cfg config.Config, resolvedIP string, startedAt time.Time, coll
 		Workers:    cfg.Workers,
 		Timeout:    cfg.Timeout,
 		Retries:    cfg.Retries,
+		Algorithm:  string(cmp.Or(cfg.Algorithm, config.DefaultAlgorithm)),
+		Order:      string(cmp.Or(cfg.Order, config.DefaultOrder)),
 		StartedAt:  startedAt,
 		Duration:   time.Since(startedAt),
 		Results:    collected,
 		Summary:    results.CalculateSummary(collected),
+	}
+}
+
+// orderPorts returns the ports in probing order without changing list.
+func orderPorts(list []int, order config.PortOrder) []int {
+	switch order {
+	case config.OrderRandom:
+		return ports.Shuffled(list, nil)
+	case config.OrderCommon:
+		return ports.CommonFirst(list)
+	default:
+		return slices.Clone(list)
 	}
 }
 

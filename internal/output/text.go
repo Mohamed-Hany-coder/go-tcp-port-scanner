@@ -37,7 +37,10 @@ func WriteText(w io.Writer, report results.Report) error {
 		fmt.Fprintf(&b, "Resolved IP: %s\n", report.ResolvedIP)
 	}
 	fmt.Fprintf(&b, "Ports: %s\n", report.PortsSpec)
-	fmt.Fprintf(&b, "Workers: %d\n", report.Workers)
+	if report.Algorithm != "" {
+		fmt.Fprintf(&b, "Algorithm: %s (port order: %s)\n", report.Algorithm, report.Order)
+	}
+	fmt.Fprintf(&b, "Workers: %d (peak used: %d)\n", report.Workers, report.PeakConcurrency)
 	fmt.Fprintf(&b, "Timeout: %s\n", report.Timeout)
 	fmt.Fprintf(&b, "Retries: %d\n", report.Retries)
 	if report.Duration > 0 {
