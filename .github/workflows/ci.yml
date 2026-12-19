@@ -10,9 +10,15 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: Build, Vet, Format & Test
-    runs-on: ubuntu-latest
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      # Show the result of every system, even if one of them fails.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -22,9 +28,12 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false # There are no dependencies to cache.
 
+      # One system is enough. On Windows, Git may convert line endings, which
+      # gofmt would report as unformatted.
       - name: Verify Go formatting
+        if: runner.os == 'Linux'
         run: |
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then
@@ -36,14 +45,11 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
-      - name: Run unit and integration tests
+      - name: Run tests
         run: go test -v ./...
 
       - name: Run race detector tests
         run: go test -race ./...
 
-      - name: Build application (Linux and Windows)
-        run: |
-          go build -v ./...
-          GOOS=linux go build -o /tmp/tcpscan ./cmd/tcpscan
-          GOOS=windows go build -o /tmp/tcpscan.exe ./cmd/tcpscan
+      - name: Build application
+        run: go build -v ./cmd/tcpscan
