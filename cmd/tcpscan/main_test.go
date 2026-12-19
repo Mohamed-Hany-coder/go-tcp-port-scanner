@@ -181,6 +181,21 @@ func TestIntegrationCLIErrorCases(t *testing.T) {
 			wantCode: 1,
 		},
 		{
+			name:     "invalid retries",
+			args:     []string{"-host", "127.0.0.1", "-ports", "80", "-retries", "-1"},
+			wantCode: 1,
+		},
+		{
+			name:     "unknown algorithm",
+			args:     []string{"-host", "127.0.0.1", "-ports", "80", "-algorithm", "magic"},
+			wantCode: 1,
+		},
+		{
+			name:     "unknown port order",
+			args:     []string{"-host", "127.0.0.1", "-ports", "80", "-order", "backwards"},
+			wantCode: 1,
+		},
+		{
 			name:     "invalid format",
 			args:     []string{"-host", "127.0.0.1", "-ports", "80", "-format", "yaml"},
 			wantCode: 1,
@@ -195,6 +210,27 @@ func TestIntegrationCLIErrorCases(t *testing.T) {
 				t.Fatalf("run(%v) exit code = %d, want %d (stderr=%s)", tc.args, code, tc.wantCode, stderr.String())
 			}
 		})
+	}
+}
+
+func TestIntegrationAdaptiveWithLiveOutput(t *testing.T) {
+	openPort, stop := startLocalListener(t)
+	defer stop()
+
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{
+		"-host", "127.0.0.1", "-ports", fmt.Sprint(openPort),
+		"-algorithm", "adaptive", "-order", "random", "-live", "-format", "json",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr=%s)", code, stderr.String())
+	}
+	if want := fmt.Sprintf("port %d OPEN", openPort); !strings.Contains(stderr.String(), want) {
+		t.Errorf("live output missing %q:\n%s", want, stderr.String())
+	}
+	// Live output goes to stderr, so stdout must stay valid JSON.
+	if !json.Valid(stdout.Bytes()) || !strings.Contains(stdout.String(), `"algorithm": "adaptive"`) {
+		t.Errorf("unexpected JSON output:\n%s", stdout.String())
 	}
 }
 
@@ -216,5 +252,8 @@ func TestIntegrationCanceledContext(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "interrupted") {
 		t.Errorf("expected interruption notice on stderr, got: %s", stderr.String())
+	}
+	if out := stdout.String(); !strings.Contains(out, "Scan canceled before completion.") || strings.Contains(out, "Scan completed.") {
+		t.Errorf("expected report to say the scan was canceled, got:\n%s", out)
 	}
 }

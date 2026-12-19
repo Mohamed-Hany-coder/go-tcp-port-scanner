@@ -16,6 +16,9 @@ type jsonConfig struct {
 	Workers   int     `json:"workers"`
 	Timeout   string  `json:"timeout"`
 	TimeoutMS float64 `json:"timeout_ms"`
+	Retries   int     `json:"retries"`
+	Algorithm string  `json:"algorithm,omitempty"`
+	Order     string  `json:"order,omitempty"`
 }
 
 type jsonResult struct {
@@ -23,18 +26,20 @@ type jsonResult struct {
 	Status    results.Status `json:"status"`
 	Latency   string         `json:"latency"`
 	LatencyMS float64        `json:"latency_ms"`
+	Attempts  int            `json:"attempts"`
 	Error     string         `json:"error,omitempty"`
 }
 
 type jsonReport struct {
-	Target     string          `json:"target"`
-	ResolvedIP string          `json:"resolved_ip,omitempty"`
-	Config     jsonConfig      `json:"config"`
-	StartedAt  string          `json:"started_at,omitempty"`
-	Duration   string          `json:"duration"`
-	DurationMS float64         `json:"duration_ms"`
-	Results    []jsonResult    `json:"results"`
-	Summary    results.Summary `json:"summary"`
+	Target          string          `json:"target"`
+	ResolvedIP      string          `json:"resolved_ip,omitempty"`
+	Config          jsonConfig      `json:"config"`
+	StartedAt       string          `json:"started_at,omitempty"`
+	Duration        string          `json:"duration"`
+	DurationMS      float64         `json:"duration_ms"`
+	PeakConcurrency int             `json:"peak_concurrency"`
+	Results         []jsonResult    `json:"results"`
+	Summary         results.Summary `json:"summary"`
 }
 
 // WriteJSON serializes report as formatted JSON to w.
@@ -55,6 +60,7 @@ func WriteJSON(w io.Writer, report results.Report) error {
 			Status:    r.Status,
 			Latency:   formatLatency(r.Latency),
 			LatencyMS: durationMillis(r.Latency),
+			Attempts:  r.Attempts,
 			Error:     r.Error,
 		})
 	}
@@ -72,12 +78,16 @@ func WriteJSON(w io.Writer, report results.Report) error {
 			Workers:   report.Workers,
 			Timeout:   report.Timeout.String(),
 			TimeoutMS: durationMillis(report.Timeout),
+			Retries:   report.Retries,
+			Algorithm: report.Algorithm,
+			Order:     report.Order,
 		},
-		StartedAt:  startedAt,
-		Duration:   formatLatency(report.Duration),
-		DurationMS: durationMillis(report.Duration),
-		Results:    items,
-		Summary:    summary,
+		StartedAt:       startedAt,
+		Duration:        formatLatency(report.Duration),
+		DurationMS:      durationMillis(report.Duration),
+		PeakConcurrency: report.PeakConcurrency,
+		Results:         items,
+		Summary:         summary,
 	}
 
 	enc := json.NewEncoder(w)

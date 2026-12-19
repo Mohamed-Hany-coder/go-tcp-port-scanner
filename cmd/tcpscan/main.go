@@ -25,6 +25,14 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	// Without arguments, for example on a double-click, open the interface.
+	if len(args) == 0 {
+		return runGUI(ctx, nil, stdout, stderr)
+	}
+	if args[0] == "gui" {
+		return runGUI(ctx, args[1:], stdout, stderr)
+	}
+
 	cfg, err := cli.ParseFlags(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -35,7 +43,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	s := scanner.New(nil, nil)
-	report, scanErr := s.Scan(ctx, cfg)
+	var observe scanner.Observer
+	if cfg.Live {
+		observe = output.NewLiveWriter(stderr).Observe
+	}
+	report, scanErr := s.ScanLive(ctx, cfg, observe)
 	if scanErr != nil && !errors.Is(scanErr, context.Canceled) {
 		fmt.Fprintf(stderr, "Scan error: %v\n", scanErr)
 		return 1
